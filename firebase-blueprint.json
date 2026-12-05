@@ -1,0 +1,487 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated user profile with RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "Super Admin",
+            "Admin",
+            "Project Manager",
+            "Site Manager",
+            "Engineer",
+            "Drafter",
+            "Quantity Surveyor",
+            "Finance",
+            "HR / Payroll",
+            "Warehouse",
+            "Viewer"
+          ]
+        },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "hasSeeded": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "displayName", "email", "role"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Construction project record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "client": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "contractValue": { "type": "number" },
+        "actualCost": { "type": "number" },
+        "progress": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 30 },
+        "endDate": { "type": "string", "maxLength": 30 },
+        "projectManager": { "type": "string", "maxLength": 120 },
+        "status": {
+          "type": "string",
+          "enum": ["Planning", "On Track", "Warning", "Critical", "Completed", "On Hold"]
+        },
+        "folderId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["ownerId", "code", "name", "client", "location", "contractValue", "status"]
+    },
+    "ProjectFolder": {
+      "title": "Project Folder",
+      "description": "User-created folder for categorizing and organizing projects.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "color": { "type": "string", "enum": ["sky", "amber", "emerald", "violet", "rose", "slate"] },
+        "sortOrder": { "type": "number" }
+      },
+      "required": ["ownerId", "name"]
+    },
+    "RabItem": {
+      "title": "RAB Item",
+      "description": "Line item in Bill of Quantities / RAB.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": { "type": "string", "maxLength": 300 },
+        "volume": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 20 },
+        "unitPrice": { "type": "number" },
+        "totalPrice": { "type": "number" },
+        "realizedCost": { "type": "number" }
+      },
+      "required": ["ownerId", "projectId", "code", "category", "description", "volume", "unit", "unitPrice"]
+    },
+    "RabCategoryItem": {
+      "title": "RAB Category",
+      "description": "User-defined custom category for RAB / BOQ items.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 }
+      },
+      "required": ["ownerId", "name"]
+    },
+    "RabCatalogItem": {
+      "title": "RAB Catalog Item",
+      "description": "Imported Excel database item for RAB unit price & unit autofill.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": { "type": "string", "maxLength": 300 },
+        "unit": { "type": "string", "maxLength": 20 },
+        "unitPrice": { "type": "number" },
+        "sourceFileName": { "type": "string", "maxLength": 180 },
+        "sortOrder": { "type": "number" }
+      },
+      "required": ["ownerId", "code", "category", "description", "unit", "unitPrice"]
+    },
+    "BackupVolume": {
+      "title": "Backup Volume",
+      "description": "Detailed engineering quantity takeoff.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "rabItemId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "length": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "count": { "type": "number" },
+        "formula": { "type": "string", "maxLength": 100 },
+        "volume": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["ownerId", "projectId", "code", "description", "volume", "unit"]
+    },
+    "AhspItem": {
+      "title": "AHSP Item",
+      "description": "Analisa Harga Satuan Pekerjaan (unit price analysis).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 300 },
+        "laborCost": { "type": "number" },
+        "materialCost": { "type": "number" },
+        "equipmentCost": { "type": "number" },
+        "totalUnitPrice": { "type": "number" }
+      },
+      "required": ["ownerId", "code", "description", "laborCost", "materialCost", "equipmentCost", "totalUnitPrice"]
+    },
+    "ScheduleItem": {
+      "title": "Schedule Item",
+      "description": "Master/Weekly/Look-ahead schedule bar with optional RAB weight and volume progress.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "task": { "type": "string", "maxLength": 200 },
+        "startDate": { "type": "string", "maxLength": 30 },
+        "endDate": { "type": "string", "maxLength": 30 },
+        "duration": { "type": "number" },
+        "progress": { "type": "number" },
+        "dependency": { "type": "string", "maxLength": 80 },
+        "pic": { "type": "string", "maxLength": 100 },
+        "status": {
+          "type": "string",
+          "enum": ["Not Started", "In Progress", "Delayed", "Completed"]
+        },
+        "scheduleType": { "type": "string", "maxLength": 40 },
+        "rabItemId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 80 },
+        "weightPct": { "type": "number" },
+        "targetVolume": { "type": "number" },
+        "completedVolume": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 20 },
+        "budgetAmount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["ownerId", "projectId", "task", "startDate", "endDate", "status"]
+    },
+    "TaskItem": {
+      "title": "Task Item",
+      "description": "Operational task tracked in table or Kanban.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["To Do", "In Progress", "Review", "Completed"] },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High", "Urgent"] },
+        "dueDate": { "type": "string", "maxLength": 30 },
+        "assignee": { "type": "string", "maxLength": 120 },
+        "attachmentCount": { "type": "number" },
+        "commentCount": { "type": "number" }
+      },
+      "required": ["ownerId", "projectId", "title", "status", "priority", "dueDate"]
+    },
+    "ProgressUpdate": {
+      "title": "Progress Update",
+      "description": "Physical planned vs actual progress tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "periodType": { "type": "string", "enum": ["Daily", "Weekly", "Monthly"] },
+        "periodLabel": { "type": "string", "maxLength": 40 },
+        "planned": { "type": "number" },
+        "actual": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "date": { "type": "string", "maxLength": 30 }
+      },
+      "required": ["ownerId", "projectId", "periodType", "periodLabel", "planned", "actual"]
+    },
+    "Worker": {
+      "title": "Worker",
+      "description": "Field manpower record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "workerCode": { "type": "string", "maxLength": 30 },
+        "name": { "type": "string", "maxLength": 120 },
+        "position": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "dailyWage": { "type": "number" },
+        "joinDate": { "type": "string", "maxLength": 30 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Active", "Inactive", "On Leave"] },
+        "photoUrl": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["ownerId", "workerCode", "name", "position", "dailyWage", "projectId", "status"]
+    },
+    "AttendanceRecord": {
+      "title": "Attendance Record",
+      "description": "Daily worker attendance linked to payroll.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 30 },
+        "workerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Hadir", "Izin", "Sakit", "Alpha"] },
+        "checkIn": { "type": "string", "maxLength": 15 },
+        "checkOut": { "type": "string", "maxLength": 15 },
+        "overtimeHours": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 240 }
+      },
+      "required": ["ownerId", "date", "workerId", "projectId", "status"]
+    },
+    "PayrollRun": {
+      "title": "Payroll Run",
+      "description": "Calculated payroll record per worker and period.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "periodLabel": { "type": "string", "maxLength": 60 },
+        "periodType": { "type": "string", "enum": ["Daily", "Weekly", "Bi-weekly", "Monthly"] },
+        "workerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "daysPresent": { "type": "number" },
+        "dailyWage": { "type": "number" },
+        "basicSalary": { "type": "number" },
+        "overtimePay": { "type": "number" },
+        "allowance": { "type": "number" },
+        "bonus": { "type": "number" },
+        "deduction": { "type": "number" },
+        "grossSalary": { "type": "number" },
+        "netSalary": { "type": "number" },
+        "locked": { "type": "boolean" }
+      },
+      "required": ["ownerId", "periodLabel", "workerId", "netSalary"]
+    },
+    "Material": {
+      "title": "Material",
+      "description": "Construction material inventory item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 140 },
+        "unit": { "type": "string", "maxLength": 20 },
+        "stock": { "type": "number" },
+        "minStock": { "type": "number" },
+        "price": { "type": "number" },
+        "supplier": { "type": "string", "maxLength": 140 },
+        "projectId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["ownerId", "code", "name", "unit", "stock", "minStock", "price"]
+    },
+    "MaterialTransaction": {
+      "title": "Material Transaction",
+      "description": "Material In, Out, or Request transaction.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "materialId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["In", "Out", "Request"] },
+        "quantity": { "type": "number" },
+        "date": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Completed"] },
+        "notes": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["ownerId", "materialId", "projectId", "type", "quantity", "date"]
+    },
+    "Equipment": {
+      "title": "Equipment",
+      "description": "Heavy machinery and site equipment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 80 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "condition": { "type": "string", "enum": ["Baik", "Perlu Servis", "Rusak Ringan", "Rusak Berat"] },
+        "status": { "type": "string", "enum": ["Available", "In Use", "Maintenance", "Damaged"] },
+        "purchaseDate": { "type": "string", "maxLength": 30 },
+        "lastMaintenance": { "type": "string", "maxLength": 30 },
+        "nextMaintenance": { "type": "string", "maxLength": 30 }
+      },
+      "required": ["ownerId", "code", "name", "category", "status"]
+    },
+    "ProcurementOrder": {
+      "title": "Procurement Order",
+      "description": "Purchase Request to Purchase Order lifecycle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "prNumber": { "type": "string", "maxLength": 40 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "vendorId": { "type": "string", "maxLength": 128 },
+        "itemSummary": { "type": "string", "maxLength": 240 },
+        "totalAmount": { "type": "number" },
+        "requestDate": { "type": "string", "maxLength": 30 },
+        "stage": {
+          "type": "string",
+          "enum": ["Purchase Request", "Quotation", "Purchase Order", "Delivery", "Received"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Pending Approval", "Approved", "Ordered", "Delivered", "Completed", "Rejected"]
+        }
+      },
+      "required": ["ownerId", "prNumber", "projectId", "itemSummary", "totalAmount", "status"]
+    },
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Supplier and subcontractor directory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "address": { "type": "string", "maxLength": 240 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 140 },
+        "contactPerson": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 80 },
+        "rating": { "type": "number" }
+      },
+      "required": ["ownerId", "name", "category"]
+    },
+    "FinanceTransaction": {
+      "title": "Finance Transaction",
+      "description": "Cashflow, expense, invoice, and payment entries.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["Revenue", "Expense", "Invoice", "Payment"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["Paid", "Pending", "Overdue"] },
+        "referenceNo": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["ownerId", "projectId", "type", "description", "amount", "date", "status"]
+    },
+    "ProjectDocument": {
+      "title": "Project Document",
+      "description": "Engineering, contract, and financial document record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 180 },
+        "category": {
+          "type": "string",
+          "enum": ["Contract", "Drawing", "Shop Drawing", "RAB", "BOQ", "Report", "Invoice", "Photo", "Other"]
+        },
+        "uploadedBy": { "type": "string", "maxLength": 120 },
+        "uploadDate": { "type": "string", "maxLength": 30 },
+        "fileSize": { "type": "string", "maxLength": 30 },
+        "version": { "type": "string", "maxLength": 20 },
+        "fileUrl": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["ownerId", "projectId", "name", "category", "uploadedBy", "uploadDate"]
+    },
+    "ActivityLog": {
+      "title": "Activity Log",
+      "description": "Field and office activity stream.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 280 },
+        "category": { "type": "string", "maxLength": 60 },
+        "timestamp": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "actorName", "action", "timestamp"]
+    },
+    "NotificationItem": {
+      "title": "Notification",
+      "description": "Operational alert notification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 300 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical", "success"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["ownerId", "title", "message", "severity", "read"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles and roles" },
+    "/projects/{projectId}": { "schema": { "$ref": "#/entities/Project" }, "description": "Construction projects" },
+    "/project_folders/{folderId}": { "schema": { "$ref": "#/entities/ProjectFolder" }, "description": "Custom folders for organizing projects" },
+    "/rab_items/{itemId}": { "schema": { "$ref": "#/entities/RabItem" }, "description": "RAB & BOQ line items" },
+    "/rab_categories/{categoryId}": { "schema": { "$ref": "#/entities/RabCategoryItem" }, "description": "Custom RAB item categories" },
+    "/rab_catalog_items/{itemId}": { "schema": { "$ref": "#/entities/RabCatalogItem" }, "description": "Imported Excel database of RAB unit prices & units" },
+    "/backup_volumes/{itemId}": { "schema": { "$ref": "#/entities/BackupVolume" }, "description": "Backup volume takeoff calculations" },
+    "/ahsp_items/{itemId}": { "schema": { "$ref": "#/entities/AhspItem" }, "description": "AHSP unit price analysis items" },
+    "/schedules/{scheduleId}": { "schema": { "$ref": "#/entities/ScheduleItem" }, "description": "Gantt and timeline schedules" },
+    "/tasks/{taskId}": { "schema": { "$ref": "#/entities/TaskItem" }, "description": "Project tasks" },
+    "/progress_updates/{updateId}": { "schema": { "$ref": "#/entities/ProgressUpdate" }, "description": "Physical progress & S-curve data" },
+    "/workers/{workerId}": { "schema": { "$ref": "#/entities/Worker" }, "description": "Field manpower directory" },
+    "/attendance/{attendanceId}": { "schema": { "$ref": "#/entities/AttendanceRecord" }, "description": "Daily attendance records" },
+    "/payrolls/{payrollId}": { "schema": { "$ref": "#/entities/PayrollRun" }, "description": "Generated payroll entries" },
+    "/materials/{materialId}": { "schema": { "$ref": "#/entities/Material" }, "description": "Material stock catalog" },
+    "/material_transactions/{txId}": { "schema": { "$ref": "#/entities/MaterialTransaction" }, "description": "Material In/Out/Request logs" },
+    "/equipment/{equipmentId}": { "schema": { "$ref": "#/entities/Equipment" }, "description": "Heavy equipment registry" },
+    "/procurement_orders/{orderId}": { "schema": { "$ref": "#/entities/ProcurementOrder" }, "description": "PR/PO procurement workflow" },
+    "/vendors/{vendorId}": { "schema": { "$ref": "#/entities/Vendor" }, "description": "Vendor directory" },
+    "/finance_transactions/{txId}": { "schema": { "$ref": "#/entities/FinanceTransaction" }, "description": "Finance ledger & invoices" },
+    "/documents/{docId}": { "schema": { "$ref": "#/entities/ProjectDocument" }, "description": "Project document registry" },
+    "/activity_logs/{logId}": { "schema": { "$ref": "#/entities/ActivityLog" }, "description": "Field activity logs" },
+    "/notifications/{notifId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "Operational notifications" }
+  }
+}

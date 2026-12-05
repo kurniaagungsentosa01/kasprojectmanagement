@@ -1,0 +1,6 @@
+{
+  "name": "CV Kurnia Agung Sentosa — Construction Project Management",
+  "description": "Sistem Manajemen Proyek Konstruksi Terintegrasi CV Kurnia Agung Sentosa: Proyek, RAB/BOQ, Schedule, Task, Progress S-Curve, Manpower, Attendance, Payroll, Material, Equipment, Procurement, Finance, dan Reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,661 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Security Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'fajarardianto345@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function hasModuleRole(allowedRoles) {
+      return isAdmin() || (userDocExists() && getUserRole() in allowedRoles);
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNum(val) {
+      return val is int || val is float;
+    }
+
+    // Connection test helper
+    match /test/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+    }
+
+    // Admins registry (read-only from client)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow write: if false;
+    }
+
+    // User Profiles (PII Isolated)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'avatarUrl', 'hasSeeded', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isStr(data.displayName, 1, 120)
+        && isStr(data.email, 3, 160)
+        && data.role in ['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance', 'HR / Payroll', 'Warehouse', 'Viewer']
+        && (!('avatarUrl' in data) || isStr(data.avatarUrl, 0, 500))
+        && (!('hasSeeded' in data) || data.hasSeeded is bool);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && (incoming().role in ['Project Manager', 'Viewer'] || request.auth.token.email == 'fajarardianto345@gmail.com')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'hasSeeded', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'avatarUrl', 'hasSeeded', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // Projects
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'code', 'name', 'client', 'location', 'contractValue', 'actualCost', 'progress', 'startDate', 'endDate', 'projectManager', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'code', 'name', 'client', 'location', 'contractValue', 'actualCost', 'progress', 'startDate', 'endDate', 'projectManager', 'status', 'folderId', 'description', 'imageUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 2, 40)
+        && isStr(data.name, 2, 160)
+        && isStr(data.client, 2, 140)
+        && isStr(data.location, 2, 200)
+        && isNum(data.contractValue) && data.contractValue >= 0
+        && isNum(data.actualCost) && data.actualCost >= 0
+        && isNum(data.progress) && data.progress >= 0 && data.progress <= 100
+        && isStr(data.startDate, 4, 30)
+        && isStr(data.endDate, 4, 30)
+        && isStr(data.projectManager, 2, 120)
+        && data.status in ['Planning', 'On Track', 'Warning', 'Critical', 'Completed', 'On Hold']
+        && (!('folderId' in data) || isStr(data.folderId, 0, 128))
+        && (!('description' in data) || isStr(data.description, 0, 2000))
+        && (!('imageUrl' in data) || isStr(data.imageUrl, 0, 500));
+    }
+
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance', 'Warehouse', 'Viewer'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(projectId) && isValidProject(incoming())
+        && incoming().ownerId == request.auth.uid
+        && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(projectId) && isValidProject(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'client', 'location', 'contractValue', 'actualCost', 'progress', 'startDate', 'endDate', 'projectManager', 'status', 'folderId', 'description', 'imageUrl', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(projectId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager'])) || isAdmin());
+    }
+
+    // RAB / BOQ Items
+    function isValidRabItem(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'code', 'category', 'description', 'volume', 'unit', 'unitPrice', 'totalPrice', 'realizedCost', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'code', 'category', 'description', 'volume', 'unit', 'unitPrice', 'totalPrice', 'realizedCost', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && isStr(data.code, 1, 40)
+        && isStr(data.category, 1, 80)
+        && isStr(data.description, 1, 300)
+        && isNum(data.volume) && data.volume >= 0
+        && isStr(data.unit, 1, 20)
+        && isNum(data.unitPrice) && data.unitPrice >= 0
+        && isNum(data.totalPrice) && data.totalPrice >= 0
+        && isNum(data.realizedCost) && data.realizedCost >= 0;
+    }
+
+    match /rab_items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(itemId) && isValidRabItem(incoming())
+        && incoming().ownerId == request.auth.uid
+        && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId));
+      allow update: if isVerified() && isValidId(itemId) && isValidRabItem(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'category', 'description', 'volume', 'unit', 'unitPrice', 'totalPrice', 'realizedCost', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(itemId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+    }
+
+    // Backup Volumes
+    function isValidBackupVolume(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'code', 'category', 'description', 'length', 'width', 'height', 'count', 'formula', 'volume', 'unit', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'rabItemId', 'code', 'category', 'description', 'length', 'width', 'height', 'count', 'formula', 'volume', 'unit', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && (!('rabItemId' in data) || isStr(data.rabItemId, 0, 128))
+        && isStr(data.code, 1, 40)
+        && isStr(data.category, 1, 80)
+        && isStr(data.description, 1, 300)
+        && isNum(data.length) && isNum(data.width) && isNum(data.height) && isNum(data.count) && isNum(data.volume)
+        && isStr(data.formula, 1, 100)
+        && isStr(data.unit, 1, 20)
+        && (!('notes' in data) || isStr(data.notes, 0, 300));
+    }
+
+    match /backup_volumes/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(itemId) && isValidBackupVolume(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(itemId) && isValidBackupVolume(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['rabItemId', 'code', 'category', 'description', 'length', 'width', 'height', 'count', 'formula', 'volume', 'unit', 'notes', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(itemId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+    }
+
+    // Schedules
+    function isValidSchedule(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'task', 'startDate', 'endDate', 'duration', 'progress', 'pic', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'task', 'startDate', 'endDate', 'duration', 'progress', 'dependency', 'pic', 'status', 'scheduleType', 'rabItemId', 'category', 'weightPct', 'targetVolume', 'completedVolume', 'unit', 'budgetAmount', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && isStr(data.task, 1, 200) && isStr(data.startDate, 4, 30) && isStr(data.endDate, 4, 30)
+        && isNum(data.duration) && isNum(data.progress) && data.progress >= 0 && data.progress <= 100
+        && (!('dependency' in data) || isStr(data.dependency, 0, 80))
+        && (!('scheduleType' in data) || isStr(data.scheduleType, 0, 40))
+        && (!('rabItemId' in data) || isStr(data.rabItemId, 0, 128))
+        && (!('category' in data) || isStr(data.category, 0, 80))
+        && (!('weightPct' in data) || (isNum(data.weightPct) && data.weightPct >= 0 && data.weightPct <= 100))
+        && (!('targetVolume' in data) || (isNum(data.targetVolume) && data.targetVolume >= 0))
+        && (!('completedVolume' in data) || (isNum(data.completedVolume) && data.completedVolume >= 0))
+        && (!('unit' in data) || isStr(data.unit, 0, 20))
+        && (!('budgetAmount' in data) || (isNum(data.budgetAmount) && data.budgetAmount >= 0))
+        && (!('notes' in data) || isStr(data.notes, 0, 300))
+        && isStr(data.pic, 1, 100)
+        && data.status in ['Not Started', 'In Progress', 'Delayed', 'Completed'];
+    }
+
+    match /schedules/{scheduleId} {
+      allow get: if isSignedIn() && isValidId(scheduleId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(scheduleId) && isValidSchedule(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(scheduleId) && isValidSchedule(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['task', 'startDate', 'endDate', 'duration', 'progress', 'dependency', 'pic', 'status', 'scheduleType', 'rabItemId', 'category', 'weightPct', 'targetVolume', 'completedVolume', 'unit', 'budgetAmount', 'notes', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(scheduleId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer'])) || isAdmin());
+    }
+
+    // Tasks
+    function isValidTask(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'title', 'status', 'priority', 'dueDate', 'assignee', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'title', 'status', 'priority', 'dueDate', 'assignee', 'attachmentCount', 'commentCount', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && isStr(data.title, 1, 200)
+        && data.status in ['To Do', 'In Progress', 'Review', 'Completed']
+        && data.priority in ['Low', 'Medium', 'High', 'Urgent']
+        && isStr(data.dueDate, 4, 30) && isStr(data.assignee, 1, 120)
+        && (!('attachmentCount' in data) || isNum(data.attachmentCount))
+        && (!('commentCount' in data) || isNum(data.commentCount));
+    }
+
+    match /tasks/{taskId} {
+      allow get: if isSignedIn() && isValidId(taskId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(taskId) && isValidTask(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(taskId) && isValidTask(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'priority', 'dueDate', 'assignee', 'attachmentCount', 'commentCount', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(taskId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter'])) || isAdmin());
+    }
+
+    // Progress Updates
+    function isValidProgressUpdate(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'periodType', 'periodLabel', 'planned', 'actual', 'date', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'periodType', 'periodLabel', 'planned', 'actual', 'notes', 'date', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && data.periodType in ['Daily', 'Weekly', 'Monthly']
+        && isStr(data.periodLabel, 1, 40)
+        && isNum(data.planned) && data.planned >= 0 && data.planned <= 100
+        && isNum(data.actual) && data.actual >= 0 && data.actual <= 100
+        && isStr(data.date, 4, 30)
+        && (!('notes' in data) || isStr(data.notes, 0, 500));
+    }
+
+    match /progress_updates/{updateId} {
+      allow get: if isSignedIn() && isValidId(updateId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Quantity Surveyor', 'Viewer'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(updateId) && isValidProgressUpdate(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Quantity Surveyor']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(updateId) && isValidProgressUpdate(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Quantity Surveyor'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['periodType', 'periodLabel', 'planned', 'actual', 'notes', 'date', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(updateId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Quantity Surveyor'])) || isAdmin());
+    }
+
+    // Workers (Manpower)
+    function isValidWorker(data) {
+      return data.keys().hasAll(['ownerId', 'workerCode', 'name', 'position', 'phone', 'dailyWage', 'joinDate', 'projectId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workerCode', 'name', 'position', 'phone', 'dailyWage', 'joinDate', 'projectId', 'status', 'photoUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && isStr(data.workerCode, 1, 30) && isStr(data.name, 1, 120)
+        && isStr(data.position, 1, 80) && isStr(data.phone, 0, 30)
+        && isNum(data.dailyWage) && data.dailyWage >= 0
+        && isStr(data.joinDate, 4, 30)
+        && data.status in ['Active', 'Inactive', 'On Leave']
+        && (!('photoUrl' in data) || isStr(data.photoUrl, 0, 500));
+    }
+
+    match /workers/{workerId} {
+      allow get: if isSignedIn() && isValidId(workerId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'HR / Payroll'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(workerId) && isValidWorker(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'HR / Payroll']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(workerId) && isValidWorker(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'HR / Payroll'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['workerCode', 'name', 'position', 'phone', 'dailyWage', 'joinDate', 'projectId', 'status', 'photoUrl', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(workerId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'HR / Payroll'])) || isAdmin());
+    }
+
+    // Attendance
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['ownerId', 'date', 'workerId', 'projectId', 'status', 'overtimeHours', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'date', 'workerId', 'projectId', 'status', 'checkIn', 'checkOut', 'overtimeHours', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.workerId) && isValidId(data.projectId)
+        && isStr(data.date, 4, 30)
+        && data.status in ['Hadir', 'Izin', 'Sakit', 'Alpha']
+        && (!('checkIn' in data) || isStr(data.checkIn, 0, 15))
+        && (!('checkOut' in data) || isStr(data.checkOut, 0, 15))
+        && isNum(data.overtimeHours) && data.overtimeHours >= 0
+        && (!('notes' in data) || isStr(data.notes, 0, 240));
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isSignedIn() && isValidId(attendanceId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'HR / Payroll'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(attendanceId) && isValidAttendance(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'HR / Payroll']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(attendanceId) && isValidAttendance(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'HR / Payroll'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkIn', 'checkOut', 'overtimeHours', 'notes', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(attendanceId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'HR / Payroll'])) || isAdmin());
+    }
+
+    // Payrolls (Terminal Lock on locked == true)
+    function isValidPayroll(data) {
+      return data.keys().hasAll(['ownerId', 'periodLabel', 'periodType', 'workerId', 'projectId', 'daysPresent', 'dailyWage', 'basicSalary', 'overtimePay', 'allowance', 'bonus', 'deduction', 'grossSalary', 'netSalary', 'locked', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'periodLabel', 'periodType', 'workerId', 'projectId', 'daysPresent', 'dailyWage', 'basicSalary', 'overtimePay', 'allowance', 'bonus', 'deduction', 'grossSalary', 'netSalary', 'locked', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.workerId) && isValidId(data.projectId)
+        && isStr(data.periodLabel, 1, 60)
+        && data.periodType in ['Daily', 'Weekly', 'Bi-weekly', 'Monthly']
+        && isNum(data.daysPresent) && isNum(data.dailyWage) && isNum(data.basicSalary)
+        && isNum(data.overtimePay) && isNum(data.allowance) && isNum(data.bonus)
+        && isNum(data.deduction) && isNum(data.grossSalary) && isNum(data.netSalary)
+        && data.locked is bool;
+    }
+
+    match /payrolls/{payrollId} {
+      allow get: if isSignedIn() && isValidId(payrollId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Finance', 'HR / Payroll'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(payrollId) && isValidPayroll(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Finance', 'HR / Payroll']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(payrollId) && isValidPayroll(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && (!existing().locked || isAdmin())
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Finance', 'HR / Payroll'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['daysPresent', 'dailyWage', 'basicSalary', 'overtimePay', 'allowance', 'bonus', 'deduction', 'grossSalary', 'netSalary', 'locked', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(payrollId) && (!existing().locked || isAdmin()) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Finance', 'HR / Payroll'])) || isAdmin());
+    }
+
+    // Materials & Transactions
+    function isValidMaterial(data) {
+      return data.keys().hasAll(['ownerId', 'code', 'name', 'unit', 'stock', 'minStock', 'price', 'supplier', 'projectId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'code', 'name', 'unit', 'stock', 'minStock', 'price', 'supplier', 'projectId', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && isStr(data.code, 1, 40) && isStr(data.name, 1, 140)
+        && isStr(data.unit, 1, 20) && isNum(data.stock) && isNum(data.minStock) && isNum(data.price)
+        && isStr(data.supplier, 0, 140);
+    }
+
+    match /materials/{materialId} {
+      allow get: if isSignedIn() && isValidId(materialId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(materialId) && isValidMaterial(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(materialId) && isValidMaterial(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'unit', 'stock', 'minStock', 'price', 'supplier', 'projectId', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(materialId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse'])) || isAdmin());
+    }
+
+    function isValidMaterialTx(data) {
+      return data.keys().hasAll(['ownerId', 'materialId', 'projectId', 'type', 'quantity', 'date', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'materialId', 'projectId', 'type', 'quantity', 'date', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.materialId) && isValidId(data.projectId)
+        && data.type in ['In', 'Out', 'Request']
+        && isNum(data.quantity) && data.quantity > 0
+        && isStr(data.date, 4, 30)
+        && data.status in ['Pending', 'Approved', 'Completed']
+        && (!('notes' in data) || isStr(data.notes, 0, 300));
+    }
+
+    match /material_transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(txId) && isValidMaterialTx(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(txId) && isValidMaterialTx(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['materialId', 'projectId', 'type', 'quantity', 'date', 'status', 'notes', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(txId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse'])) || isAdmin());
+    }
+
+    // Equipment
+    function isValidEquipment(data) {
+      return data.keys().hasAll(['ownerId', 'code', 'name', 'category', 'projectId', 'condition', 'status', 'purchaseDate', 'lastMaintenance', 'nextMaintenance', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'code', 'name', 'category', 'projectId', 'condition', 'status', 'purchaseDate', 'lastMaintenance', 'nextMaintenance', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && isStr(data.code, 1, 40) && isStr(data.name, 1, 140) && isStr(data.category, 1, 80)
+        && data.condition in ['Baik', 'Perlu Servis', 'Rusak Ringan', 'Rusak Berat']
+        && data.status in ['Available', 'In Use', 'Maintenance', 'Damaged']
+        && isStr(data.purchaseDate, 4, 30) && isStr(data.lastMaintenance, 4, 30) && isStr(data.nextMaintenance, 4, 30);
+    }
+
+    match /equipment/{equipmentId} {
+      allow get: if isSignedIn() && isValidId(equipmentId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(equipmentId) && isValidEquipment(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(equipmentId) && isValidEquipment(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'category', 'projectId', 'condition', 'status', 'lastMaintenance', 'nextMaintenance', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(equipmentId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Warehouse'])) || isAdmin());
+    }
+
+    // Procurement Orders
+    function isValidProcurement(data) {
+      return data.keys().hasAll(['ownerId', 'prNumber', 'projectId', 'vendorId', 'itemSummary', 'totalAmount', 'requestDate', 'stage', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'prNumber', 'projectId', 'vendorId', 'itemSummary', 'totalAmount', 'requestDate', 'stage', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId) && isValidId(data.vendorId)
+        && isStr(data.prNumber, 1, 40) && isStr(data.itemSummary, 1, 240)
+        && isNum(data.totalAmount) && data.totalAmount >= 0
+        && isStr(data.requestDate, 4, 30)
+        && data.stage in ['Purchase Request', 'Quotation', 'Purchase Order', 'Delivery', 'Received']
+        && data.status in ['Draft', 'Pending Approval', 'Approved', 'Ordered', 'Delivered', 'Completed', 'Rejected'];
+    }
+
+    match /procurement_orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Quantity Surveyor', 'Finance', 'Warehouse'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(orderId) && isValidProcurement(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Quantity Surveyor', 'Finance', 'Warehouse']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(orderId) && isValidProcurement(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && (!(existing().status in ['Completed', 'Rejected']) || isAdmin())
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Quantity Surveyor', 'Finance', 'Warehouse'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['vendorId', 'itemSummary', 'totalAmount', 'stage', 'status', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(orderId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Quantity Surveyor', 'Finance', 'Warehouse'])) || isAdmin());
+    }
+
+    // Vendors
+    function isValidVendor(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'address', 'phone', 'email', 'contactPerson', 'category', 'rating', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'address', 'phone', 'email', 'contactPerson', 'category', 'rating', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isStr(data.name, 1, 140) && isStr(data.address, 0, 240) && isStr(data.phone, 0, 30)
+        && isStr(data.email, 0, 140) && isStr(data.contactPerson, 0, 120) && isStr(data.category, 1, 80)
+        && isNum(data.rating) && data.rating >= 0 && data.rating <= 5;
+    }
+
+    match /vendors/{vendorId} {
+      allow get: if isSignedIn() && isValidId(vendorId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Quantity Surveyor', 'Finance', 'Warehouse'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(vendorId) && isValidVendor(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Quantity Surveyor', 'Finance', 'Warehouse']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(vendorId) && isValidVendor(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Quantity Surveyor', 'Finance', 'Warehouse'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'phone', 'email', 'contactPerson', 'category', 'rating', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(vendorId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Quantity Surveyor', 'Finance', 'Warehouse'])) || isAdmin());
+    }
+
+    // Finance Transactions
+    function isValidFinanceTx(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'type', 'category', 'description', 'amount', 'date', 'status', 'referenceNo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'type', 'category', 'description', 'amount', 'date', 'status', 'referenceNo', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && data.type in ['Revenue', 'Expense', 'Invoice', 'Payment']
+        && isStr(data.category, 1, 80) && isStr(data.description, 1, 240)
+        && isNum(data.amount) && data.amount >= 0
+        && isStr(data.date, 4, 30)
+        && data.status in ['Paid', 'Pending', 'Overdue']
+        && isStr(data.referenceNo, 1, 50);
+    }
+
+    match /finance_transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Finance'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(txId) && isValidFinanceTx(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Finance']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(txId) && isValidFinanceTx(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Finance'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'category', 'description', 'amount', 'date', 'status', 'referenceNo', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(txId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Finance'])) || isAdmin());
+    }
+
+    // Documents
+    function isValidDocument(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'name', 'category', 'uploadedBy', 'uploadDate', 'fileSize', 'version', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'name', 'category', 'uploadedBy', 'uploadDate', 'fileSize', 'version', 'fileUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && isStr(data.name, 1, 180)
+        && data.category in ['Contract', 'Drawing', 'Shop Drawing', 'RAB', 'BOQ', 'Report', 'Invoice', 'Photo', 'Other']
+        && isStr(data.uploadedBy, 1, 120) && isStr(data.uploadDate, 4, 30)
+        && isStr(data.fileSize, 1, 30) && isStr(data.version, 1, 20)
+        && (!('fileUrl' in data) || isStr(data.fileUrl, 0, 500));
+    }
+
+    match /documents/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Warehouse'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(docId) && isValidDocument(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Warehouse']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(docId) && isValidDocument(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Warehouse'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'version', 'fileUrl', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(docId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Warehouse'])) || isAdmin());
+    }
+
+    // Activity Logs
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'actorName', 'action', 'category', 'timestamp', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'actorName', 'action', 'category', 'timestamp', 'createdAt'])
+        && isValidId(data.ownerId) && isValidId(data.projectId)
+        && isStr(data.actorName, 1, 120) && isStr(data.action, 1, 280)
+        && isStr(data.category, 1, 60) && isStr(data.timestamp, 4, 40);
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(logId) && isValidActivityLog(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance', 'HR / Payroll', 'Warehouse']) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(logId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Notifications
+    function isValidNotification(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'message', 'severity', 'read', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'message', 'severity', 'read', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isStr(data.title, 1, 140) && isStr(data.message, 1, 300)
+        && data.severity in ['info', 'warning', 'critical', 'success']
+        && data.read is bool;
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(notifId) && isValidNotification(incoming())
+        && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(notifId) && isValidNotification(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(notifId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Analisa Harga Satuan Pekerjaan (AHSP)
+    function isValidAhspItem(data) {
+      return data.keys().hasAll(['ownerId', 'code', 'description', 'laborCost', 'materialCost', 'equipmentCost', 'totalUnitPrice', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'code', 'description', 'laborCost', 'materialCost', 'equipmentCost', 'totalUnitPrice', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 1, 40)
+        && isStr(data.description, 1, 300)
+        && isNum(data.laborCost) && data.laborCost >= 0
+        && isNum(data.materialCost) && data.materialCost >= 0
+        && isNum(data.equipmentCost) && data.equipmentCost >= 0
+        && isNum(data.totalUnitPrice) && data.totalUnitPrice >= 0;
+    }
+
+    match /ahsp_items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(itemId) && isValidAhspItem(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(itemId) && isValidAhspItem(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'description', 'laborCost', 'materialCost', 'equipmentCost', 'totalUnitPrice', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(itemId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+    }
+
+    // RAB Catalog Database Items (Excel Imports)
+    function isValidRabCatalogItem(data) {
+      return data.keys().hasAll(['ownerId', 'code', 'category', 'description', 'unit', 'unitPrice', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'code', 'category', 'description', 'unit', 'unitPrice', 'sourceFileName', 'sortOrder', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isStr(data.code, 1, 40)
+        && isStr(data.category, 1, 80)
+        && isStr(data.description, 1, 300)
+        && isStr(data.unit, 1, 20)
+        && isNum(data.unitPrice) && data.unitPrice >= 0
+        && (!('sourceFileName' in data) || isStr(data.sourceFileName, 0, 180))
+        && (!('sortOrder' in data) || (isNum(data.sortOrder) && data.sortOrder >= 0));
+    }
+
+    match /rab_catalog_items/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(itemId) && isValidRabCatalogItem(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(itemId) && isValidRabCatalogItem(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'category', 'description', 'unit', 'unitPrice', 'sourceFileName', 'sortOrder', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(itemId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+    }
+
+    // Custom RAB Categories
+    function isValidRabCategory(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isStr(data.name, 1, 80);
+    }
+
+    match /rab_categories/{categoryId} {
+      allow get: if isSignedIn() && isValidId(categoryId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(categoryId) && isValidRabCategory(incoming())
+        && incoming().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(categoryId) && isValidRabCategory(incoming())
+        && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(categoryId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance'])) || isAdmin());
+    }
+
+    // Project Folders
+    function isValidProjectFolder(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'color', 'sortOrder', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && isStr(data.name, 1, 80)
+        && (!('color' in data) || data.color in ['sky', 'amber', 'emerald', 'violet', 'rose', 'slate'])
+        && (!('sortOrder' in data) || (isNum(data.sortOrder) && data.sortOrder >= 0));
+    }
+
+    match /project_folders/{folderId} {
+      allow get: if isSignedIn() && isValidId(folderId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager', 'Engineer', 'Drafter', 'Quantity Surveyor', 'Finance', 'Warehouse', 'Viewer'])) || isAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(folderId) && isValidProjectFolder(incoming())
+        && incoming().ownerId == request.auth.uid
+        && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager'])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(folderId) && isValidProjectFolder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager'])) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'sortOrder', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(folderId) && ((existing().ownerId == request.auth.uid && hasModuleRole(['Super Admin', 'Admin', 'Project Manager', 'Site Manager'])) || isAdmin());
+    }
+  }
+}
